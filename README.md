@@ -1,0 +1,262 @@
+# Image2STL
+
+Image2STL is a Next.js App Router project for uploading multi-angle product photos and generating a downloadable STL preview flow.
+
+The current app has a working end-to-end MVP flow:
+
+1. Upload product photos from multiple angles.
+2. Save the uploaded images locally.
+3. Simulate processing status.
+4. Generate a mock STL file.
+5. Preview the STL in the browser.
+6. Download the STL or request a print quote.
+
+## Important Backend Status
+
+The real reconstruction backend is not active yet.
+
+The app currently runs in mock mode. That means:
+
+- SAM 2 is not actually segmenting the object.
+- `rembg` is not actually removing backgrounds.
+- OpenCV is not actually sharpening or centering the subject.
+- COLMAP is not actually reconstructing camera positions.
+- OpenMVS is not actually generating a mesh or texture.
+- The generated STL is a local placeholder mesh, not a true model reconstructed from photos.
+
+The mock STL now varies using uploaded image bytes and the object description, but it is still not real photogrammetry.
+
+Use the pipeline diagnostics panel on the processing and preview pages to confirm what happened at each stage.
+
+## Requirements
+
+- Node.js 20 or newer recommended
+- npm
+- Windows, macOS, or Linux
+
+Optional future backend requirements:
+
+- Python 3.10+
+- FastAPI
+- SAM 2 or `rembg`
+- OpenCV
+- COLMAP
+- OpenMVS
+- A worker machine with enough CPU/GPU resources for reconstruction
+
+## Install
+
+```bash
+npm install
+```
+
+## Start Development Server
+
+```bash
+npm run dev
+```
+
+Then open:
+
+```text
+http://127.0.0.1:3000
+```
+
+## Build
+
+```bash
+npm run build
+```
+
+## Lint
+
+```bash
+npm run lint
+```
+
+## User Flow
+
+1. Go to `/convert`.
+2. Upload at least 8 product photos.
+3. Supported slots:
+   - Front
+   - Front-left
+   - Left
+   - Back-left
+   - Back
+   - Back-right
+   - Right
+   - Front-right
+   - Top angle
+   - Lower angle
+4. Describe the object in the description box.
+5. Click `Generate STL`.
+6. Watch the processing and diagnostics page.
+7. Preview and download the STL.
+
+## Local Storage
+
+Uploaded images are saved to:
+
+```text
+public/uploads/[jobId]
+```
+
+Generated STL files are saved to:
+
+```text
+public/generated/[jobId]/model.stl
+```
+
+Job/order data is saved to:
+
+```text
+data/jobs.json
+data/orders.json
+```
+
+These runtime files are ignored by git.
+
+## API Routes
+
+### Upload
+
+```http
+POST /api/convert/upload
+```
+
+Expects multipart form data with angle-specific image keys:
+
+```text
+image_front
+image_front-left
+image_left
+image_back-left
+image_back
+image_back-right
+image_right
+image_front-right
+image_top-angle
+image_lower-angle
+```
+
+At least 8 images are required.
+
+Also accepts:
+
+```text
+objectDescription
+type
+width
+height
+depth
+baseThickness
+smoothness
+invert
+quality
+```
+
+### Status
+
+```http
+GET /api/convert/status/[jobId]
+```
+
+Returns progress plus diagnostics.
+
+### Diagnostics
+
+```http
+GET /api/convert/diagnostics/[jobId]
+```
+
+Returns what the system currently understands:
+
+- Backend mode
+- Whether the real pipeline is active
+- Uploaded photo count
+- Received angles
+- Missing angles
+- Object description
+- Stage summaries
+- Stage warnings
+- Example image URLs
+
+### Preview
+
+```http
+GET /api/convert/preview/[jobId]
+```
+
+Returns STL URL, dimensions, image count, object description, and diagnostics.
+
+### Download
+
+```http
+GET /api/convert/download/[jobId]
+```
+
+Downloads the generated STL.
+
+### Create Order
+
+```http
+POST /api/orders/create
+```
+
+Creates a local print quote request.
+
+## Planned Real Backend
+
+The intended production pipeline is:
+
+```text
+Uploaded angle photos
+  -> SAM 2 or rembg background removal
+  -> OpenCV crop, focus, denoise, sharpen
+  -> COLMAP feature extraction and sparse reconstruction
+  -> OpenMVS dense point cloud
+  -> OpenMVS mesh reconstruction
+  -> Texture projection
+  -> STL export
+```
+
+The integration point is:
+
+```text
+lib/reconstructionPipeline.ts
+```
+
+The current mock STL generator is:
+
+```text
+lib/mockStlGenerator.ts
+```
+
+When the Python worker is ready, replace the mock generation call with a request to the FastAPI worker and save the returned STL/OBJ/GLB files into `public/generated/[jobId]`.
+
+## Troubleshooting
+
+### The preview looks like the same object every time
+
+That means the app is still running in mock mode. The real COLMAP/OpenMVS backend is not connected yet.
+
+Check the diagnostics panel. If it says `Backend: Mock mode`, the STL is only a placeholder.
+
+### I uploaded fewer than 8 photos
+
+The upload route will reject the job. Add at least 8 angles.
+
+### The preview page says the model is still processing
+
+Open the processing page:
+
+```text
+/convert/[jobId]
+```
+
+Wait until the status reaches `Done`, then open the preview page.
+
+### Uploaded/generated files are missing after cleanup
+
+Runtime files live in `public/uploads`, `public/generated`, and `data`. These are ignored by git and can be regenerated by uploading again.

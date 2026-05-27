@@ -1,0 +1,154 @@
+import type { ProductImage } from "@/types/job";
+import type { ConversionJob } from "@/types/job";
+import { PRODUCT_IMAGE_SLOTS } from "@/lib/constants";
+
+export type ReconstructionInput = {
+  jobId: string;
+  images: ProductImage[];
+  objectDescription: string;
+};
+
+export type ReconstructionPlan = {
+  preprocessing: string[];
+  reconstruction: string[];
+};
+
+export type PipelineStageStatus = "waiting" | "active" | "complete";
+
+export type PipelineDiagnosticStage = {
+  id: string;
+  label: string;
+  status: PipelineStageStatus;
+  summary: string;
+  exampleUrl?: string;
+  exampleLabel?: string;
+  warning?: string;
+};
+
+export type PipelineDiagnostics = {
+  backendMode: "mock" | "real";
+  realPipelineActive: boolean;
+  photoCount: number;
+  receivedAngles: string[];
+  missingAngles: string[];
+  objectUnderstanding: string;
+  mainWarning: string;
+  stages: PipelineDiagnosticStage[];
+};
+
+export function buildReconstructionPlan(input: ReconstructionInput): ReconstructionPlan {
+  return {
+    preprocessing: [
+      "SAM 2 or rembg segmentation to remove background",
+      "OpenCV crop, subject centering, contrast, denoise, and sharpening",
+      `Use object description as guidance: ${input.objectDescription || "No description provided"}`
+    ],
+    reconstruction: [
+      "COLMAP feature extraction and sparse reconstruction",
+      "OpenMVS densify point cloud",
+      "OpenMVS mesh reconstruction and refinement",
+      "Texture projection from cleaned product photos",
+      "Export STL for printing and OBJ/GLB later for textured previews"
+    ]
+  };
+}
+
+export async function runProductReconstruction(input: ReconstructionInput) {
+  const plan = buildReconstructionPlan(input);
+
+  // Future integration point:
+  // POST the saved angle images and object description to a Python FastAPI worker.
+  // The worker should run SAM 2/rembg/OpenCV preprocessing, then COLMAP -> OpenMVS
+  // to create a real mesh and texture. This MVP returns the plan for traceability.
+  return plan;
+}
+
+function statusFor(progress: number, activeStep: string, label: string, doneAt: number): PipelineStageStatus {
+  if (activeStep === label && progress < 100) {
+    return "active";
+  }
+
+  if (progress >= doneAt) {
+    return "complete";
+  }
+
+  return "waiting";
+}
+
+export function getPipelineDiagnostics(job: ConversionJob): PipelineDiagnostics {
+  const receivedAngles = (job.images || []).map((image) => image.label);
+  const receivedAngleIds = new Set((job.images || []).map((image) => image.angleId));
+  const missingAngles = PRODUCT_IMAGE_SLOTS.filter((slot) => !receivedAngleIds.has(slot.id)).map((slot) => slot.label);
+  const example = job.images?.[0];
+
+  return {
+    backendMode: "mock",
+    realPipelineActive: false,
+    photoCount: job.images?.length || 0,
+    receivedAngles,
+    missingAngles,
+    objectUnderstanding:
+      job.settings.objectDescription ||
+      "No object description was provided, so the system only knows the uploaded angle labels.",
+    mainWarning:
+      "Real SAM 2/rembg/OpenCV/COLMAP/OpenMVS processing is not active yet. The STL is currently a placeholder mesh, so different products can still look the same.",
+    stages: [
+      {
+        id: "upload",
+        label: "Uploading product photos",
+        status: statusFor(job.progress, job.step, "Uploading product photos", 10),
+        summary: `${job.images?.length || 0} product photos were saved for this job.`,
+        exampleUrl: example?.url,
+        exampleLabel: example ? `${example.label} original upload` : undefined
+      },
+      {
+        id: "background",
+        label: "Removing backgrounds",
+        status: statusFor(job.progress, job.step, "Removing backgrounds", 24),
+        summary:
+          "Expected step: SAM 2 or rembg masks the product, then OpenCV centers and sharpens the subject.",
+        exampleUrl: example?.url,
+        exampleLabel: example ? `${example.label} focus preview` : undefined,
+        warning:
+          "Mock mode: no segmentation mask has been produced. The example is a visual focus preview, not a real background-removed output."
+      },
+      {
+        id: "alignment",
+        label: "Aligning camera angles",
+        status: statusFor(job.progress, job.step, "Aligning camera angles", 42),
+        summary: `Received angles: ${receivedAngles.length ? receivedAngles.join(", ") : "none"}.`,
+        warning:
+          missingAngles.length > 0
+            ? `Optional missing angles: ${missingAngles.join(", ")}.`
+            : "All requested angles were uploaded."
+      },
+      {
+        id: "mesh",
+        label: "Reconstructing mesh",
+        status: statusFor(job.progress, job.step, "Reconstructing mesh", 63),
+        summary:
+          "Expected step: COLMAP creates sparse cameras and OpenMVS creates the dense mesh.",
+        warning:
+          "Mock mode: COLMAP/OpenMVS did not run. The current STL is generated by the local placeholder function."
+      },
+      {
+        id: "texture",
+        label: "Texturing model",
+        status: statusFor(job.progress, job.step, "Texturing model", 80),
+        summary:
+          "Expected step: cleaned product photos are projected back onto the mesh as texture.",
+        warning: "STL files do not carry full color texture. Add OBJ/GLB export when the real texture pipeline is connected."
+      },
+      {
+        id: "export",
+        label: "Exporting STL",
+        status: statusFor(job.progress, job.step, "Exporting STL", 92),
+        summary: `Generated STL path: ${job.stlUrl || "not ready"}.`,
+        warning:
+          job.fileSize && job.status === "done"
+            ? undefined
+            : "Export is still being prepared or waiting for the job to complete."
+      }
+    ]
+  };
+}

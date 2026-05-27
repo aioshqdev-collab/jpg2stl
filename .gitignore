@@ -1,0 +1,15 @@
+node_modules
+.next
+out
+
+.env*
+!.env.example
+
+data
+.next-dev.log
+.next-dev.err.log
+
+public/generated/*
+!public/generated/.gitkeep
+public/uploads/*
+!public/uploads/.gitkeep
